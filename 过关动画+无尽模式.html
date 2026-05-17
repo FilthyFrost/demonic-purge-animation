@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>DEMONIC_PURGE_v1.0.15_BETA</title>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        :root { --bg: #000; }
+        body {
+            margin: 0; padding: 0; background-color: var(--bg); 
+            display: flex; justify-content: center; align-items: center;
+            height: 100vh; overflow: hidden;
+            user-select: none; -webkit-user-select: none;
+            cursor: crosshair;
+        }
+
+        #scale-wrapper {
+            position: absolute; width: 1280px; height: 800px;
+            left: 50%; top: 50%; transform-origin: center center;
+            background: #000; overflow: hidden;
+        }
+
+        /* 强制像素化渲染 */
+        canvas { 
+            display: block; width: 1280px; height: 800px; 
+            image-rendering: -moz-crisp-edges;
+            image-rendering: -webkit-optimize-contrast;
+            image-rendering: crisp-edges;
+            image-rendering: pixelated;
+        }
+
+        /* 极度粗糙的显像管横纹 */
+        #scanlines {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: repeating-linear-gradient(
+                0deg,
+                rgba(0,0,0,0.5) 0px,
+                rgba(0,0,0,0.5) 2px,
+                transparent 2px,
+                transparent 4px
+            );
+            pointer-events: none; z-index: 10; mix-blend-mode: overlay;
+        }
+        
+        * { cursor: none !important; }
+    </style>
+</head>
+<body>
+
+<div id="scale-wrapper">
+    <canvas id="stage"></canvas>
+    <div id="scanlines"></div>
+</div>
+
+<script>
+    // ==========================================
+    // 0. 极低分辨率架构 & 通用快照引擎
+    // ==========================================
+    const wrapper = document.getElementById('scale-wrapper');
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    
+    const LOGICAL_W = 426; 
+    const LOGICAL_H = 266;
+    
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = LOGICAL_W; offCanvas.height = LOGICAL_H;
+    const offCtx = offCanvas.getContext('2d', { alpha: false });
+    
+    // 【核心新增】：通用快照画布，用于捕获被转场的游戏画面
+    const snapshotCanvas = document.createElement('canvas');
+    snapshotCanvas.width = LOGICAL_W; snapshotCanvas.height = LOGICAL_H;
+    const snapCtx = snapshotCanvas.getContext('2d', { alpha: false });
+
+    offCtx.imageSmoothingEnabled = false;
+    snapCtx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = false;
+
+    canvas.width = LOGICAL_W;
+    canvas.height = LOGICAL_H;
+
+    function resizeScale() {
+        const scaleX = window.innerWidth / 1280;
+        const scaleY = window.innerHeight / 800;
+        const scale = Math.min(scaleX, scaleY);
+        wrapper.style.transform = `translate(-50%, -50%) scale(${scale})`;
+    }
+    window.addEventListener('resize', resizeScale); resizeScale();
+
+    // ==========================================
+    // 1. 8-Bit 工业噪音引擎 (时间完美对齐版)
+    // ==========================================
+    let actx = null;
+    function initAudio() { 
+        if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); 
+        if(actx.state === 'suspended') actx.resume(); 
+    }
+
+    // 系统崩溃声 - 设定为绝对的 2.0 秒，与转场动画完美咬合
+    function playDeathRiser() {
+        if(!actx) return;
+        let dur = 2.0; 
+        let osc = actx.createOscillator();
+        let gain = actx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(50, actx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(3000, actx.currentTime + dur);
+        
+        gain.gain.setValueAtTime(0, actx.currentTime);
+        gain.gain.linearRampToValueAtTime(2.5, actx.currentTime + dur - 0.05);
+        gain.gain.linearRampToValueAtTime(0, actx.currentTime + dur); // 瞬间切断
+        
+        osc.connect(gain); gain.connect(actx.destination);
+        osc.start(); osc.stop(actx.currentTime + dur);
+
+        let bufferSize = actx.sampleRate * dur;
+        let buffer = actx.createBuffer(1, bufferSize, actx.sampleRate);
+        let data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+        let noise = actx.createBufferSource(); noise.buffer = buffer;
+        let noiseGain = actx.createGain();
+        noiseGain.gain.setValueAtTime(0, actx.currentTime);
+        noiseGain.gain.exponentialRampToValueAtTime(3, actx.currentTime + dur - 0.05);
+        noiseGain.gain.linearRampToValueAtTime(0, actx.currentTime + dur);
+        noise.connect(noiseGain); noiseGain.connect(actx.destination);
+        noise.start();
+    }
+
+    function playMassiveCrash() {
+        if(!actx) return;
+        let osc = actx.createOscillator(); let gain = actx.createGain();
+        osc.type = 'square'; osc.frequency.setValueAtTime(100, actx.currentTime); osc.frequency.exponentialRampToValueAtTime(5, actx.currentTime + 1.5);
+        gain.gain.setValueAtTime(4, actx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, actx.currentTime + 1.5);
+        osc.connect(gain); gain.connect(actx.destination); osc.start(); osc.stop(actx.currentTime + 1.5);
+    }
+
+    function play8BitKick() {
+        if(!actx) return;
+        let osc = actx.createOscillator(); let gain = actx.createGain();
+        osc.type = 'square'; osc.frequency.setValueAtTime(150, actx.currentTime); osc.frequency.exponentialRampToValueAtTime(10, actx.currentTime + 0.15);
+        gain.gain.setValueAtTime(1.5, actx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, actx.currentTime + 0.15);
+        osc.connect(gain); gain.connect(actx.destination); osc.start(); osc.stop(actx.currentTime + 0.15);
+    }
+
+    function playGlitchSlash() {
+        if(!actx) return;
+        let dur = 0.1;
+        let bufferSize = actx.sampleRate * dur; let buffer = actx.createBuffer(1, bufferSize, actx.sampleRate);
+        let data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) { data[i] = (Math.random() > 0.5 ? 1 : -1) * (i % 4 === 0 ? 1 : 0); }
+        let noise = actx.createBufferSource(); noise.buffer = buffer; let gain = actx.createGain();
+        gain.gain.setValueAtTime(2, actx.currentTime); gain.gain.linearRampToValueAtTime(0, actx.currentTime + dur);
+        noise.connect(gain); gain.connect(actx.destination); noise.start();
+    }
+
+    function playFatalError() {
+        if(!actx) return;
+        let osc1 = actx.createOscillator(); let osc2 = actx.createOscillator(); let gain = actx.createGain();
+        osc1.type = 'square'; osc2.type = 'sawtooth';
+        osc1.frequency.value = 40; osc2.frequency.value = 41; 
+        gain.gain.setValueAtTime(4, actx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, actx.currentTime + 2.0);
+        osc1.connect(gain); osc2.connect(gain); gain.connect(actx.destination);
+        osc1.start(); osc2.start(); osc1.stop(actx.currentTime + 2.0); osc2.stop(actx.currentTime + 2.0);
+    }
+
+    function playBlip() {
+        if(!actx) return;
+        let osc = actx.createOscillator(); let gain = actx.createGain();
+        osc.type = 'square'; osc.frequency.value = 800;
+        gain.gain.setValueAtTime(0.5, actx.currentTime); gain.gain.linearRampToValueAtTime(0, actx.currentTime + 0.05);
+        osc.connect(gain); gain.connect(actx.destination); osc.start(); osc.stop(actx.currentTime + 0.05);
+    }
+
+    // ==========================================
+    // 2. 纯粹的几何暴力特效
+    // ==========================================
+    let pixelBlocks = [];
+    let invertTimer = 0;
+    
+    function explodePixels(x, y, amount) {
+        for(let i=0; i<amount; i++) {
+            pixelBlocks.push({
+                x: x, y: y,
+                vx: (Math.random()-0.5)*20, vy: (Math.random()-0.5)*20,
+                size: Math.floor(Math.random() * 4 + 1) * 4,
+                life: 10 + Math.random()*20,
+                color: Math.random() > 0.1 ? '#F00' : '#FFF'
+            });
+        }
+    }
+
+    function drawSkull(x, y, scale, color) {
+        offCtx.fillStyle = color;
+        const SKULL_MAP = [ "0111110", "1111111", "1011101", "1111111", "0101010" ];
+        const sSize = scale; const w = SKULL_MAP[0].length * sSize; const h = SKULL_MAP.length * sSize;
+        const startX = x - w/2; const startY = y - h/2;
+        for(let r=0; r<SKULL_MAP.length; r++) {
+            for(let c=0; c<SKULL_MAP[r].length; c++) {
+                if(SKULL_MAP[r][c] === '1') offCtx.fillRect(startX + c*sSize, startY + r*sSize, sSize, sSize);
+            }
+        }
+    }
+
+    // 【核心新增】：基于“游戏快照”进行通用画面撕裂
+    function applyUniversalGlitch(intensity) {
+        let slices = Math.floor(Math.random() * 8) + 4;
+        
+        // 先铺一层底部的原版快照
+        offCtx.drawImage(snapshotCanvas, 0, 0);
+        
+        // 在上方进行撕裂位移覆盖
+        for(let i=0; i<slices; i++) {
+            let y = Math.random() * LOGICAL_H;
+            let h = Math.random() * (LOGICAL_H / 5);
+            let xOffset = (Math.random() - 0.5) * intensity;
+            
+            offCtx.drawImage(snapshotCanvas, 
+                0, y, LOGICAL_W, h, 
+                xOffset, y, LOGICAL_W, h
+            );
+        }
+    }
+
+    // 辅助文本渲染
+    function drawVanguardText(txt, x, y, size, color) {
+        offCtx.fillStyle = color;
+        offCtx.font = `900 ${size}px "SimHei", "Microsoft YaHei", sans-serif`;
+        offCtx.textAlign = 'center'; offCtx.textBaseline = 'middle';
+        offCtx.fillText(txt, Math.floor(x), Math.floor(y));
+    }
+    
+    function drawEnglishText(txt, x, y, size, color) {
+        offCtx.fillStyle = color;
+        offCtx.font = `${size}px "Press Start 2P", monospace`;
+        offCtx.textAlign = 'center'; offCtx.textBaseline = 'middle';
+        offCtx.fillText(txt, Math.floor(x), Math.floor(y));
+    }
+
+    // ==========================================
+    // 3. 状态机与核心逻辑
+    // ==========================================
+    let state = 'SIMULATED_GAME'; // 新状态：模拟你的游戏运行界面
+    let frameCount = 0;
+    let killCount = 0;
+    
+    // 【绝对时间记录器】解决音画不同步
+    let animStartTime = 0; 
+
+    let mouseX = LOGICAL_W/2, mouseY = LOGICAL_H/2;
+    let hoveredBtn = 0;
+
+    wrapper.addEventListener('mousemove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        mouseX = Math.floor(((e.clientX - rect.left) / rect.width) * LOGICAL_W);
+        mouseY = Math.floor(((e.clientY - rect.top) / rect.height) * LOGICAL_H);
+    });
+
+    wrapper.addEventListener('mousedown', () => {
+        initAudio();
+        
+        // 玩家点击【最后一下】时触发转场特效
+        if (state === 'SIMULATED_GAME') {
+            // 【核心】：在转场瞬间，捕获当前画面作为快照！
+            // 不管当前在播什么，截取下来，随后在 CINEMATIC_DEATH 中把它撕碎
+            snapCtx.drawImage(offCanvas, 0, 0);
+
+            state = 'CINEMATIC_DEATH';
+            animStartTime = performance.now(); // 记录系统绝对时间
+            playDeathRiser(); // 触发刚好 2.0 秒的撕裂音效
+        } 
+        
+        else if (state === 'WAIT') {
+            state = 'PURGE_RUSH';
+            frameCount = 0;
+        } 
+        
+        else if (state === 'CHOICE') {
+            if (hoveredBtn === 1) {
+                playFatalError(); invertTimer = 60;
+                explodePixels(mouseX, mouseY, 100);
+                setTimeout(() => { alert("SYSTEM OVERRIDDEN.\n[无尽杀戮已注入]"); location.reload(); }, 800);
+            } else if (hoveredBtn === 2) {
+                playGlitchSlash();
+                setTimeout(() => { alert("ACCESS DENIED.\n懦夫。"); location.reload(); }, 100);
+            }
+        }
+    });
+
+    // ==========================================
+    // 4. 极致暴力渲染管线
+    // ==========================================
+    function loop() {
+        requestAnimationFrame(loop);
+        frameCount++;
+        let shakeX = 0, shakeY = 0;
+
+        offCtx.fillStyle = '#000';
+        offCtx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // -------------------------
+        // 状态 -1: 模拟任意实机游戏画面 (以证明通用特效有效)
+        // -------------------------
+        if (state === 'SIMULATED_GAME') {
+            // 伪造一点动态的背景和 Boss
+            let scroll = (frameCount * 2) % 40;
+            offCtx.strokeStyle = '#300';
+            for(let i=0; i<LOGICAL_W; i+=40) {
+                offCtx.beginPath(); offCtx.moveTo(i-scroll, 0); offCtx.lineTo(i-scroll, LOGICAL_H); offCtx.stroke();
+            }
+            
+            // 随便画个巨大的红色方块当怪物
+            offCtx.fillStyle = '#600';
+            let pulse = Math.sin(frameCount * 0.1) * 20;
+            offCtx.fillRect(LOGICAL_W/2 - 50 - pulse/2, LOGICAL_H/2 - 50 - pulse/2, 100+pulse, 100+pulse);
+            
+            drawEnglishText("FAKE GAMEPLAY SCREEN", LOGICAL_W/2, 50, 10, '#888');
+
+            if (Math.floor(frameCount / 15) % 2 === 0) {
+                offCtx.fillStyle = '#FFF';
+                offCtx.fillRect(0, LOGICAL_H/2 + 60, LOGICAL_W, 20);
+                drawVanguardText("给 予 最 后 一 击", LOGICAL_W/2, LOGICAL_H/2 + 70, 14, '#000');
+            }
+        }
+
+        // -------------------------
+        // 状态 -0.5: 电影级转场 - 使用【真实时间】对齐，完美无缝
+        // -------------------------
+        else if (state === 'CINEMATIC_DEATH') {
+            // elapsed 计算过了多少【秒】
+            let elapsed = (performance.now() - animStartTime) / 1000;
+
+            // 0 - 1.5秒：在【游戏快照】上执行疯狂横向撕裂，强度随时间增加
+            if (elapsed < 1.5) {
+                applyUniversalGlitch(elapsed * 100); // 撕裂强度越来越大
+                shakeX = (Math.random()-0.5) * (elapsed * 15);
+                shakeY = (Math.random()-0.5) * (elapsed * 15);
+                if(Math.random() > 0.8) invertTimer = 2;
+            }
+            // 1.5 - 1.95秒：极限乱码、文字污染介入，画面彻底崩溃
+            else if (elapsed >= 1.5 && elapsed < 1.95) {
+                applyUniversalGlitch(200);
+                shakeX = (Math.random()-0.5) * 40;
+                shakeY = (Math.random()-0.5) * 40;
+                
+                if(Math.random() > 0.4) {
+                    drawEnglishText("SYSTEM OVERLOAD", LOGICAL_W/2, Math.random()*LOGICAL_H, 20, '#F00');
+                    drawVanguardText("解 体", Math.random()*LOGICAL_W, Math.random()*LOGICAL_H, 40, '#FFF');
+                }
+            }
+            // 1.95 - 2.0秒：全白，视觉高潮
+            else if (elapsed >= 1.95 && elapsed < 2.0) {
+                offCtx.fillStyle = '#FFF';
+                offCtx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+            }
+            // 绝对 2.0 秒：引爆进入处决系统，与声音结束绝对同步
+            else if (elapsed >= 2.0) {
+                playMassiveCrash();
+                invertTimer = 20;
+                shakeX = 50; shakeY = 50;
+                state = 'WAIT';
+                frameCount = 0;
+            }
+        }
+
+        // -------------------------
+        // 状态 0: 处决阵列已就绪 (原生系统)
+        // -------------------------
+        else if (state === 'WAIT') {
+            if (Math.floor(frameCount / 30) % 2 === 0) {
+                offCtx.fillStyle = '#F00'; offCtx.fillRect(0, LOGICAL_H/2 - 10, LOGICAL_W, 20);
+                drawVanguardText("处 决 1 5 具 残 骸", LOGICAL_W/2, LOGICAL_H/2, 14, '#000');
+            }
+            drawEnglishText("SOULS CAPTURED", LOGICAL_W/2, LOGICAL_H/2 - 40, 10, '#FFF');
+        }
+
+        // -------------------------
+        // 状态 1: 斩杀列阵
+        // -------------------------
+        else if (state === 'PURGE_RUSH') {
+            if (frameCount % 6 === 0 && killCount < 14) {
+                killCount++;
+                play8BitKick(); playGlitchSlash();
+                invertTimer = 2; shakeX = (Math.random()-0.5)*20; shakeY = (Math.random()-0.5)*20;
+                explodePixels(LOGICAL_W/2 + (Math.random()-0.5)*100, LOGICAL_H/2 + (Math.random()-0.5)*50, 30);
+            }
+            if (killCount > 0 && killCount <= 14) drawEnglishText(killCount.toString(), LOGICAL_W/2, LOGICAL_H/2, 120, '#F00');
+
+            if (killCount >= 14 && frameCount > 14 * 6 + 10) { state = 'FATAL_STRIKE'; frameCount = 0; }
+        }
+
+        // -------------------------
+        // 状态 2: Hit-Stop
+        // -------------------------
+        else if (state === 'FATAL_STRIKE') {
+            if (frameCount < 30) {
+                drawSkull(LOGICAL_W/2, LOGICAL_H/2, 8, '#F00');
+                if (frameCount % 5 === 0) playBlip();
+            } else if (frameCount === 30) {
+                playFatalError(); invertTimer = 40; shakeX = 30; shakeY = 30; explodePixels(LOGICAL_W/2, LOGICAL_H/2, 150);
+            } else if (frameCount > 30 && frameCount < 70) {
+                shakeX = (Math.random()-0.5)*10; shakeY = (Math.random()-0.5)*10;
+                offCtx.fillStyle = '#FFF'; offCtx.beginPath(); offCtx.moveTo(0, LOGICAL_H); offCtx.lineTo(LOGICAL_W, 0); offCtx.lineTo(LOGICAL_W, 20); offCtx.lineTo(0, LOGICAL_H+20); offCtx.fill();
+            } else if (frameCount === 70) { state = 'SSS_VOID'; frameCount = 0; }
+        }
+
+        // -------------------------
+        // 状态 3: 最终UI
+        // -------------------------
+        else if (state === 'SSS_VOID' || state === 'CHOICE') {
+            let scrollY = (frameCount * 4) % 20;
+            for(let i= -20; i < LOGICAL_H; i+=20) {
+                offCtx.fillStyle = (i/20)%2 === 0 ? '#110' : '#300'; offCtx.fillRect(0, i + scrollY, LOGICAL_W, 10);
+            }
+
+            if (state === 'SSS_VOID') {
+                if (frameCount < 100) {
+                    let color = frameCount % 6 < 3 ? '#FF0' : '#FFF';
+                    if (frameCount % 12 < 3) color = '#F00';
+                    drawEnglishText("S", LOGICAL_W/2 - 80, LOGICAL_H/2 - 20 + Math.random()*5, 80, color);
+                    drawEnglishText("S", LOGICAL_W/2, LOGICAL_H/2 + 10 + Math.random()*5, 80, color);
+                    drawEnglishText("S", LOGICAL_W/2 + 80, LOGICAL_H/2 - 20 + Math.random()*5, 80, color);
+                    drawVanguardText("神 级 虐 杀", LOGICAL_W/2, LOGICAL_H/2 + 80, 24, '#000');
+                    drawVanguardText("神 级 虐 杀", LOGICAL_W/2-2, LOGICAL_H/2 + 78, 24, '#FFF');
+                } else { state = 'CHOICE'; }
+            }
+
+            if (state === 'CHOICE') {
+                hoveredBtn = 0;
+                drawVanguardText("区区十五柱，不过是开胃菜", LOGICAL_W/2, 40, 16, '#F00');
+                
+                let btn1W = 200, btn1H = 50, btn1X = LOGICAL_W/2 - btn1W/2, btn1Y = LOGICAL_H/2 - 20;
+                if (mouseX > btn1X && mouseX < btn1X+btn1W && mouseY > btn1Y && mouseY < btn1Y+btn1H) {
+                    hoveredBtn = 1; if (frameCount % 4 === 0) playBlip();
+                }
+
+                if (hoveredBtn === 1) {
+                    offCtx.fillStyle = '#FFF'; offCtx.fillRect(btn1X + (Math.random()-0.5)*4, btn1Y + (Math.random()-0.5)*4, btn1W, btn1H);
+                    drawVanguardText("堕 入 无 尽", LOGICAL_W/2, btn1Y + btn1H/2, 20, '#F00');
+                    for(let i=0; i<5; i++) offCtx.fillRect(btn1X + Math.random()*btn1W, btn1Y + Math.random()*btn1H, Math.random()*20, 2);
+                } else {
+                    offCtx.fillStyle = '#F00'; offCtx.fillRect(btn1X, btn1Y, btn1W, btn1H);
+                    drawVanguardText("堕 入 无 尽", LOGICAL_W/2, btn1Y + btn1H/2, 20, '#000');
+                }
+
+                let btn2W = 80, btn2H = 16, btn2X = LOGICAL_W/2 - btn2W/2, btn2Y = LOGICAL_H - 40;
+                if (mouseX > btn2X && mouseX < btn2X+btn2W && mouseY > btn2Y && mouseY < btn2Y+btn2H) hoveredBtn = 2;
+                
+                if (hoveredBtn === 2) {
+                    offCtx.fillStyle = '#444'; offCtx.fillRect(btn2X, btn2Y, btn2W, btn2H);
+                    drawVanguardText("我 怕 了", LOGICAL_W/2, btn2Y + btn2H/2, 10, '#FFF');
+                } else {
+                    offCtx.strokeStyle = '#444'; offCtx.lineWidth = 1; offCtx.strokeRect(btn2X, btn2Y, btn2W, btn2H);
+                    drawVanguardText("点此滚蛋", LOGICAL_W/2, btn2Y + btn2H/2, 10, '#444');
+                }
+            }
+        }
+
+        // 物理粒子
+        for(let i = pixelBlocks.length - 1; i >= 0; i--) {
+            let p = pixelBlocks[i];
+            p.x += p.vx; p.y += p.vy; p.life--;
+            if (p.life % 5 === 0) p.size = Math.max(0, p.size - 4);
+            if(p.life <= 0 || p.size <= 0) { pixelBlocks.splice(i, 1); continue; }
+            offCtx.fillStyle = p.color; offCtx.fillRect(Math.floor(p.x), Math.floor(p.y), p.size, p.size);
+        }
+
+        // 最终反色渲染
+        ctx.fillStyle = invertTimer > 0 ? '#FFF' : '#000';
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+        if (invertTimer > 0) { ctx.globalCompositeOperation = 'difference'; invertTimer--; } 
+        else { ctx.globalCompositeOperation = 'source-over'; }
+
+        ctx.drawImage(offCanvas, Math.floor(shakeX), Math.floor(shakeY));
+
+        // 准星
+        if (state !== 'SIMULATED_GAME' && state !== 'CINEMATIC_DEATH') {
+            ctx.fillStyle = '#0F0';
+            ctx.fillRect(mouseX - 6, mouseY - 1, 13, 3); ctx.fillRect(mouseX - 1, mouseY - 6, 3, 13);
+        }
+
+        ctx.globalCompositeOperation = 'source-over';
+    }
+
+    requestAnimationFrame(loop);
+</script>
+</body>
+</html>
